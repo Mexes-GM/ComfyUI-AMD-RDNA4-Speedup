@@ -30,6 +30,11 @@ log = logging.getLogger("gfx12_linear_fix")
 MISSES_TO_DISABLE = 2
 TRANSPOSE_BLOCK_ROWS = 256
 STRIDE_MULTIPLE = 4096
+# Below this many rows the NN kernel can round a few values differently from the TN one (ROCm 10.2, a [1024, 4096] weight:
+# 0.03-0.04 % of the bf16 outputs with 256 and 512 rows, none with 1024 or more), and there is no time to win anyway.
+MIN_ROWS = 1024
+# fp32 GEMMs differ in the last bit between both forms.
+DTYPES = (torch.bfloat16, torch.float16)
 
 
 def transpose(w: torch.Tensor, rows: int = TRANSPOSE_BLOCK_ROWS, out: torch.Tensor | None = None) -> torch.Tensor:
@@ -85,11 +90,14 @@ class Entry:
 class Cache:
     """W.T buffers per module. Entries die with their module."""
 
-    def __init__(self, transpose_fn: Callable[..., torch.Tensor] = transpose, reserve_only: bool = False):
+    def __init__(self, transpose_fn: Callable[..., torch.Tensor] = transpose, reserve_only: bool = False,
+                 min_rows: int = 0, dtypes: tuple | None = None):
         """reserve_only=True (what the ComfyUI node uses): forward never allocates. Buffers are allocated by
         `reserve()` before sampling starts and forward only fills them; a layer without a buffer falls back to
         F.linear. Allocating ~1 GiB in the middle of sampling, outside the budget ComfyUI computed when it loaded
-        the model, caused intermittent hipErrorLaunchFailure on gfx1200."""
+        the model, caused intermittent hipErrorLaunchFailure on gfx1200.
+        min_rows / dtypes: calls outside them go to F.linear, to keep its exact bits (see MIN_ROWS)."""
+        self.min_rows, self.dtypes = min_rows, dtypes
         self.transpose = transpose_fn
         self.reserve_only = reserve_only
         self.total_builds = 0
@@ -174,6 +182,8 @@ class Cache:
     def linear(self, module, x: torch.Tensor, w: torch.Tensor, b: torch.Tensor | None) -> torch.Tensor:
         e = self.entry(module)
         if e.disabled or not self.supported(x, w, b):
+            return F.linear(x, w, b)
+        if x.numel() < self.min_rows * w.shape[1] or (self.dtypes and w.dtype not in self.dtypes):
             return F.linear(x, w, b)
         key = weight_key(w)
         if e.filled() and e.matches(w, key):

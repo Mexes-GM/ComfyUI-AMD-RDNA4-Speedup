@@ -18,14 +18,14 @@ import comfy.ops
 import comfy.patcher_extension
 
 try:
-    from .linear_fix import PATCH_MARK, Adapter, Cache, make_forward, select_layers
+    from .linear_fix import PATCH_MARK, Adapter, Cache, DTYPES, MIN_ROWS, make_forward, select_layers
 except ImportError:  # imported as a top-level module (tests)
-    from linear_fix import PATCH_MARK, Adapter, Cache, make_forward, select_layers
+    from linear_fix import PATCH_MARK, Adapter, Cache, DTYPES, MIN_ROWS, make_forward, select_layers
 
 log = logging.getLogger("gfx12_linear_fix")
 
 # One cache per process: clones of the same model share W.T per module.
-CACHE = Cache(reserve_only=True)
+CACHE = Cache(reserve_only=True, min_rows=MIN_ROWS, dtypes=DTYPES)
 _LINEAR_FORWARD = comfy.ops.disable_weight_init.Linear.forward
 _KEY = "gfx12_linear_fix"
 ENV_VAR = "GFX12_LINEAR_FIX"
