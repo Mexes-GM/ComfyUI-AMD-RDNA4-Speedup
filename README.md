@@ -54,6 +54,7 @@ To patch every model without editing workflows, start ComfyUI with `GFX12_LINEAR
 - The weight is obtained through ComfyUI's own cast path, so LoRAs, weight casts and offloading behave as before.
 - `W.T` buffers are allocated before sampling starts and freed when the model is unpatched. They cost VRAM equal to the patched weights: 944 MiB for Anima's 34 layers in bf16 (the 28 MLP down-projections and 6 small layers in its text adapter).
 - If a layer's weight changes on every call (a LoRA applied on the fly, for example), the cached copy is useless; after two misses in a row that layer goes back to `F.linear` and a warning is logged once.
+- Calls with fewer than 1024 rows, and fp32 weights, stay on `F.linear`: the other GEMM can round a few of their values differently, and there is no speedup there.
 - Not patched: quantized weights (fp8, int8, GGUF and other tensor subclasses), layers with their own `forward`, training (autograd), and text encoders and VAEs.
 
 ## Tests

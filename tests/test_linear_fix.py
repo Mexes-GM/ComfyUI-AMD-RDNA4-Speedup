@@ -355,3 +355,18 @@ def test_reserve_skips_disabled(gen):
     c = L.Cache(reserve_only=True)
     c.entry(m).disabled = True
     assert c.reserve([m], torch.float32, "cpu") == 0 and c.entry(m).wt is None
+
+
+def test_small_calls_and_fp32_keep_f_linear(monkeypatch):
+    cache = L.Cache(min_rows=8, dtypes=L.DTYPES)
+    monkeypatch.setattr(torch, "mm", lambda *a: pytest.fail("used the NN form"))
+    for rows, dtype in ((7, torch.bfloat16), (64, torch.float32)):
+        m = FakeLinear(32, 4, bias=False, dtype=dtype)
+        x = torch.randn(rows, 32, dtype=dtype)
+        with torch.no_grad():
+            assert torch.equal(cache.linear(m, x, m.weight, None), F.linear(x, m.weight))
+    monkeypatch.undo()
+    m, x = FakeLinear(32, 4, bias=False, dtype=torch.bfloat16), torch.randn(2, 4, 32, dtype=torch.bfloat16)
+    with torch.no_grad():
+        cache.linear(m, x, m.weight, None)
+    assert cache.total_builds == 1
